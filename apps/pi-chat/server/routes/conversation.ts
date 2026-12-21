@@ -117,7 +117,15 @@ export function createConversationRoutes(conversationService: ConversationServic
     const { conversationId } = ctx.req.param();
     const textEntry = formData.get("text");
     const userInput = typeof textEntry === "string" ? textEntry : "";
-
+    const skillsRaw = formData.get("skills") as string | null;
+    let skills: string[] = [];
+    if (skillsRaw) {
+      try {
+        skills = JSON.parse(skillsRaw) as string[];
+      } catch {
+        // ignore malformed skills
+      }
+    }
     const behaviorEntry = formData.get("behavior");
     const behaviorValue = typeof behaviorEntry === "string" ? behaviorEntry : undefined;
     const streamingBehavior =
@@ -145,11 +153,16 @@ export function createConversationRoutes(conversationService: ConversationServic
       }
     }
 
-    await conversationService.send(conversationId, userInput, {
-      images,
-      files,
-      streamingBehavior,
-    });
+    await conversationService.send(
+      conversationId,
+      userInput,
+      {
+        images,
+        files,
+        streamingBehavior,
+      },
+      skills,
+    );
     return ctx.json({ accepted: true }, 202);
   });
 

@@ -14,6 +14,7 @@ import type {
 export interface SendMessageOptions {
   behavior?: MessageBehavior;
   attachments?: File[];
+  skills?: string[];
 }
 
 async function readResponse<T>(request: Promise<Response>): Promise<T> {
@@ -44,6 +45,9 @@ export function sendMessage(
   form.set("text", text);
   if (options?.behavior) {
     form.set("behavior", options.behavior);
+  }
+  if (options?.skills !== undefined) {
+    form.set("skills", JSON.stringify(options.skills));
   }
   for (const file of options?.attachments ?? []) {
     form.append("attachments", file, file.name);

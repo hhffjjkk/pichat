@@ -63,6 +63,10 @@ export function useConversationStream(conversationId?: string) {
     conversationId?: string;
     status: RuntimeStatus;
   }>({ status: "cold" });
+  const [skillState, setSkillState] = useState<{
+    conversationId?: string;
+    skills: string[];
+  }>({ skills: [] });
   const pendingSend = useRef<PendingSend | null>(null);
 
   const messageItems = [
@@ -85,6 +89,12 @@ export function useConversationStream(conversationId?: string) {
         items: conversation.messageList,
       });
       setStatusState({ conversationId, status: conversation.status });
+      const pending = pendingSend.current;
+      const initialSkills =
+        pending && pending.conversationId === conversationId && pending.options?.skills
+          ? pending.options.skills
+          : (conversation.activeSkillNames ?? []);
+      setSkillState({ conversationId, skills: initialSkills });
       eventSource = connectEvents(
         conversationId,
         (event) => {
@@ -227,6 +237,8 @@ export function useConversationStream(conversationId?: string) {
   }
   const status = statusState.conversationId === conversationId ? statusState.status : "cold";
   const error = errorState.conversationId === conversationId ? errorState.message : "";
+  const activeSkillNames =
+    skillState.conversationId === conversationId ? skillState.skills : undefined;
 
   async function abort() {
     if (!conversationId) return;
@@ -240,5 +252,5 @@ export function useConversationStream(conversationId?: string) {
       });
     }
   }
-  return { messageItems, loading, error, send: submit, status, abort };
+  return { messageItems, loading, error, send: submit, status, abort, activeSkillNames };
 }

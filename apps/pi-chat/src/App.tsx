@@ -11,7 +11,6 @@ import type {
   ConversationConfig,
   ConversationConfigUpdate,
   ConversationSummary,
-  SkillOption,
   ThinkingLevel,
 } from "@shared/types";
 import { Menu, PanelLeftOpen, PanelRight } from "lucide-react";
@@ -31,21 +30,6 @@ import {
 
 import "./App.css";
 
-const mockSkills: SkillOption[] = [
-  {
-    name: "lark-doc",
-    description: "读取、创建和编辑飞书云文档。",
-  },
-  {
-    name: "lark-base",
-    description: "查询和维护飞书多维表格记录。",
-  },
-  {
-    name: "lark-calendar",
-    description: "查看日程并创建会议安排。",
-  },
-];
-
 export default function App() {
   const { conversationId } = useParams<{ conversationId: string }>();
   const navigate = useNavigate();
@@ -54,12 +38,15 @@ export default function App() {
     conversationId: string;
     config: ConversationConfig;
   }>();
-  const [bootstrap, setBootstrap] = useState<BootstrapData>({ models: [], skills: mockSkills });
+  const [bootstrap, setBootstrap] = useState<BootstrapData>({ models: [], skills: [] });
   const [draftConfig, setDraftConfig] = useState<ConversationConfigUpdate>({});
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [skillDraft, setSkillDraft] = useState<{
+    conversationId?: string;
+    skills: string[];
+  }>();
   const messageBottomRef = useRef<HTMLDivElement>(null);
   const autoFollowRef = useRef(true);
   const lastScrollYRef = useRef(0);
@@ -72,7 +59,15 @@ export default function App() {
     status,
     send,
     abort,
+    activeSkillNames,
   } = useConversationStream(conversationId);
+  const selectedSkills =
+    skillDraft && skillDraft.conversationId === conversationId
+      ? skillDraft.skills
+      : (activeSkillNames ?? []);
+  const setSelectedSkills = (skills: string[]) => {
+    setSkillDraft({ conversationId, skills });
+  };
   const [input, setInput] = useState("");
   const busy = status === "running" || status === "stopping" || status === "compacting";
   const streamedContentLength = messageItems.reduce((total, item) => {
@@ -102,7 +97,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       const bootstrapData = await getBootstrap();
-      setBootstrap({ ...bootstrapData, skills: mockSkills });
+      setBootstrap(bootstrapData);
     })();
   }, []);
 
@@ -136,7 +131,11 @@ export default function App() {
     messageBottomRef.current?.scrollIntoView({ block: "end" });
   }, [busy, loading, messageItems.length, streamedContentLength]);
 
-  const submit = (value = input, _skills: string[] = [], options?: SendMessageOptions) => {
+  const submit = (
+    value = input,
+    skills: string[] = selectedSkills,
+    options?: SendMessageOptions,
+  ) => {
     const text = value.trim();
     const attachments = options?.attachments ?? [];
     if (!text && attachments.length === 0) return;
@@ -145,6 +144,7 @@ export default function App() {
     send(text, conversationId ? undefined : draftConfig, {
       attachments,
       behavior: options?.behavior,
+      skills,
     });
   };
 

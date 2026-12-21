@@ -21,6 +21,7 @@ export interface GlobalConfig {
   workspacesDir: string;
   exportsDir: string;
   mcpConfigPath: string;
+  skillsDir: string;
 }
 
 export const ENV_MODEL_PROVIDER_ID = "aliyun-maas";
@@ -67,6 +68,7 @@ export function getGlobalConfig(rootDir = process.env.PI_CHAT_ROOT_DIR): GlobalC
     workspacesDir: join(resolvedRootDir, "workspaces"),
     exportsDir: join(resolvedRootDir, "exports"),
     mcpConfigPath: join(resolvedRootDir, ".mcp.json"),
+    skillsDir: join(resolvedRootDir, "skills"),
   };
 }
 

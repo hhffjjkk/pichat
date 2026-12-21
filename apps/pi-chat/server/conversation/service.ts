@@ -9,8 +9,9 @@ import {
   type TextContent,
   type ThinkingLevel,
 } from "@earendil-works/pi-ai";
-import { ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { loadSkillsFromDir, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { GlobalConfig } from "@server/config";
+import { hasSameStringItems } from "@server/utils";
 import type {
   ConversationConfig,
   ConversationConfigUpdate,
@@ -20,6 +21,7 @@ import type {
   ConversationSummary,
   ModelOption,
   RuntimeStatus,
+  SkillOption,
   ToolOption,
 } from "@shared/types";
 
@@ -67,12 +69,18 @@ export class ConversationService {
       sessionFile: sessionManager.getSessionFile()!,
       createdAt: currentDate,
       updatedAt: currentDate,
+      selectedSkills: [],
     };
     await this.conversationRepository.save(conversationRecord);
     return this.createManagedSession(conversationRecord, sessionManager);
   }
 
-  async send(conversationId: string, userInput: string, options: SendMessageOptions = {}) {
+  async send(
+    conversationId: string,
+    userInput: string,
+    options: SendMessageOptions = {},
+    skills?: string[],
+  ) {
     const cleanedUserInput = userInput.trim();
     const images = options.images ?? [];
     const files = options.files ?? [];
@@ -83,7 +91,16 @@ export class ConversationService {
     if (!conversationRecord) {
       throw new Error(`Conversation with ID ${conversationId} not found.`);
     }
-    const managedSession = await this.ensureManagedSession(conversationId);
+
+    const loadSkillsResult = loadSkillsFromDir({
+      dir: this.globalConfig.skillsDir,
+      source: "project",
+    });
+    const availableSkillList = loadSkillsResult.skills.map((skill) => skill.name);
+    const availableSkillsSet = new Set(availableSkillList);
+    const validSelectedSkills = (skills ?? []).filter((skill) => availableSkillsSet.has(skill));
+
+    const managedSession = await this.ensureManagedSession(conversationId, validSelectedSkills);
     const session = managedSession.runtime.session;
 
     let promptText = cleanedUserInput;
@@ -130,6 +147,7 @@ export class ConversationService {
       },
       thinkingLevel: session.agent.state.thinkingLevel as ThinkingLevel,
       availableThinkingLevels: session.getAvailableThinkingLevels() as ThinkingLevel[],
+      activeSkillNames: [...managedSession.activeSkillNames],
       status: managedSession.status,
       error: managedSession.error,
       stream: {
@@ -250,6 +268,19 @@ export class ConversationService {
 
   getAvailableModels(): ModelOption[] {
     return this.modelOptions();
+  }
+
+  getAvailableSkills(): SkillOption[] {
+    const loadSkillsResult = loadSkillsFromDir({
+      dir: this.globalConfig.skillsDir,
+      source: "project",
+    });
+    return loadSkillsResult.skills.map((skill) => {
+      return {
+        name: skill.name,
+        description: skill.description,
+      };
+    });
   }
 
   async updateConfig(
@@ -403,12 +434,14 @@ export class ConversationService {
   private async createManagedSession(
     conversationRecord: ConversationRecord,
     sessionManager: SessionManager,
+    selectedSkills: string[] = [],
   ) {
     const runtime = await createRuntime({
       globalConfig: this.globalConfig,
       conversationRecord,
       sessionManager,
       modelRuntime: this.modelRuntime,
+      selectedSkills,
     });
 
     const managedSession: ManagedSession = {
@@ -417,6 +450,7 @@ export class ConversationService {
       channel: this.getEventChannel(conversationRecord.id),
       status: runtime.session.isStreaming ? "running" : "ready",
       diagnostics: runtime.diagnostics.map((item) => item.message),
+      activeSkillNames: [...selectedSkills],
     };
     this.managedSessions.set(managedSession.id, managedSession);
     this.bind(managedSession);
@@ -548,10 +582,27 @@ export class ConversationService {
     managedSession.channel.publish("runtime.status", { status });
   }
 
-  private async ensureManagedSession(conversationId: string) {
+  private async ensureManagedSession(conversationId: string, selectedSkills?: string[]) {
     let managedSession = this.managedSessions.get(conversationId);
     if (managedSession) {
-      return managedSession;
+      if (!selectedSkills || hasSameStringItems(managedSession.activeSkillNames, selectedSkills)) {
+        return managedSession;
+      }
+      if (this.isBusy(managedSession)) {
+        throw new Error(`Managed session is busy and cannot be updated with new selected skills.`);
+      }
+      const conversationRecord = await this.conversationRepository.get(conversationId);
+      if (!conversationRecord) {
+        throw new Error(`Conversation with ID ${conversationId} not found.`);
+      }
+      // pi sessionManager
+      // eventChannel
+      const sessionManager = managedSession.runtime.session.sessionManager;
+      await this.release(conversationId, { dropChannel: false });
+      const updatedConversationRecord = await this.conversationRepository.update(conversationId, {
+        selectedSkills,
+      });
+      return this.createManagedSession(updatedConversationRecord, sessionManager, selectedSkills);
     }
     const conversationRecord = await this.conversationRepository.get(conversationId);
     if (!conversationRecord) {
@@ -575,7 +626,11 @@ export class ConversationService {
       );
     }
 
-    return this.createManagedSession(conversationRecord, sessionManager);
+    return this.createManagedSession(
+      conversationRecord,
+      sessionManager,
+      conversationRecord.selectedSkills,
+    );
   }
 
   private isBusy(managedSession: ManagedSession): boolean {
@@ -587,12 +642,14 @@ export class ConversationService {
     );
   }
 
-  private async release(id: string) {
+  private async release(id: string, options: { dropChannel?: boolean } = {}) {
     const managedSession = this.managedSessions.get(id);
     if (!managedSession) return;
     managedSession.unsubscribe?.();
     managedSession.runtime.session.dispose();
-    this.channels.delete(id);
+    if (options.dropChannel ?? true) {
+      this.channels.delete(id);
+    }
     this.managedSessions.delete(id);
   }
 }
